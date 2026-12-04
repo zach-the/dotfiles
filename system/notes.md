@@ -51,6 +51,20 @@ personal data/files. See the main README for what `install.sh` does.
 
 - **Dell XPS 14 (Panther Lake) audio vs. webcam load order.** The four `cs35l56` speaker amps need a GPIO at probe time that the webcam stack (`intel_cvs`, `ov08x40`, `intel_ipu7_isys`, built from `~/.local/share/webcam-fix`, see its README) also grabs. If the camera modules win the race, the amps fail with `-EBUSY: Failed to get spk-id-gpios`, `sof_sdw` never builds a card, and PipeWire shows only "Dummy Output". Fix: `modprobe.d/webcam-late-load.conf` blacklists the three modules from autoload, and `systemd-units/webcam-late-load.service` loads them (CVS → sensor → ISYS) once `sof-soundwire` appears in `/proc/asound/cards` (60s timeout, then loads anyway). Manual recovery if it ever happens again: unload the three camera modules, rebind the amps (`echo sdw:0:2:01fa:3557:01:2 > /sys/bus/soundwire/drivers/cs35l56/bind`, likewise `:2:...:3`, `:3:...:0`, `:3:...:1`), then `echo sof_sdw > /sys/bus/platform/drivers/sof_sdw/{unbind,bind}`. Which of the three modules actually holds the pin was not isolated.
 
+- **GNOME Keyring kept prompting to create a new default keyring** on
+  every reboot/app launch (Chrome via GP Connect, Proton VPN, etc.), for
+  about a month. Root cause was two independent bugs: four separate
+  mechanisms (PAM, XDG autostart, systemd units, raw D-Bus activation)
+  could each spin up a competing `org.freedesktop.secrets` daemon instance,
+  *and* every existing `~/.local/share/keyrings/*.keyring` file was
+  corrupted, so there was never a valid default to find regardless of which
+  instance won. Fix involved editing `/etc/pam.d/greetd` (not tracked here)
+  plus user-level overrides under `~/.config/autostart/` and
+  `~/.local/share/dbus-1/services/`. Full writeup:
+  [`gnome-keyring-repeated-prompts.md`](../gnome-keyring-repeated-prompts.md).
+  Relevant on a from-scratch restore too, since a fresh Arch + greetd +
+  gnome-keyring install will ship with the same four-way racing setup.
+
 - `udev-rules/70-keychron.rules` has `GROUP="$(your username)"` literally in the file — that looks like an unexpanded placeholder from wherever the rule was originally copied from, not something this project introduced. Worth fixing to your actual username (or dropping GROUP and relying on the `uaccess`/`udev-acl` tags, which already grant the logged-in user access) when you restore it.
 - `minecraft.service` / `geyser.service` reference `~/mc-server` and `~/geyser` — those directories (server jars, worlds, configs) are data and intentionally **not** backed up here, per your instructions. The service files will fail to start until you put something back in those paths.
 - `ollama.service`, `tailscaled.service`, and `proton.VPN.service` are enabled but any account login/state for Tailscale, Proton VPN, or Ollama models is data, not config — you'll need to log back in / re-pull models after reinstalling those AUR packages.

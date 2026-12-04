@@ -127,18 +127,10 @@ def ddc_percent(connector):
     return t["value"] * 100 // t["max"]
 
 
-def ddc_adjust(connector, sign):
-    bus = ddc_bus(connector)
-    with lock(f"{connector}.a"):
-        t = load(f"{connector}.target")
-        if not t or time.time() - t["ts"] > STALE:
-            t = refresh(connector, bus)
-        step = max(1, round(t["max"] * STEP / 100))
-        t["value"] = min(t["max"], max(0, t["value"] + sign * step))
-        t["ts"] = time.time()
-        save(f"{connector}.target", t)
-    poke_waybar()  # icon follows the target immediately, before the slow write
-
+def _ddc_write_latest(connector, bus):
+    """Write whichever target is current by the time we get lock b --
+    not necessarily the one our caller just set, since a writer ahead
+    of us in the queue may have already applied something newer."""
     with lock(f"{connector}.b"):
         t = load(f"{connector}.target")
         applied = load(f"{connector}.applied")
@@ -151,6 +143,35 @@ def ddc_adjust(connector, sign):
             with contextlib.suppress(OSError):
                 os.unlink(state_path(f"{connector}.target"))  # force a re-read next press
             raise RuntimeError(f"ddcutil setvcp failed: {(r.stderr or r.stdout).strip()}")
+
+
+def ddc_adjust(connector, sign):
+    bus = ddc_bus(connector)
+    with lock(f"{connector}.a"):
+        t = load(f"{connector}.target")
+        if not t or time.time() - t["ts"] > STALE:
+            t = refresh(connector, bus)
+        step = max(1, round(t["max"] * STEP / 100))
+        t["value"] = min(t["max"], max(0, t["value"] + sign * step))
+        t["ts"] = time.time()
+        save(f"{connector}.target", t)
+    poke_waybar()  # icon follows the target immediately, before the slow write
+    _ddc_write_latest(connector, bus)
+
+
+def ddc_set(connector, pct):
+    """Absolute counterpart to ddc_adjust, for the backlight popup's
+    slider (a direct drag-to-level rather than a relative step)."""
+    bus = ddc_bus(connector)
+    with lock(f"{connector}.a"):
+        t = load(f"{connector}.target")
+        if not t or time.time() - t["ts"] > STALE:
+            t = refresh(connector, bus)
+        t["value"] = min(t["max"], max(0, round(t["max"] * pct / 100)))
+        t["ts"] = time.time()
+        save(f"{connector}.target", t)
+    poke_waybar()
+    _ddc_write_latest(connector, bus)
 
 
 # --- built-in panel --------------------------------------------------------
@@ -166,11 +187,30 @@ def panel_adjust(sign):
     poke_waybar()
 
 
+def panel_set(pct):
+    subprocess.run(["brightnessctl", "-e4", "-n2", "set", f"{pct}%"])
+    poke_waybar()
+
+
 # --- entry points ----------------------------------------------------------
 
 def percent():
     name = monitor_under_cursor()
     return panel_percent() if name.startswith("eDP") else ddc_percent(name)
+
+
+def set_percent(pct):
+    """Absolute set for the backlight popup's slider, on whichever
+    monitor is under the cursor -- same monitor-selection rule as
+    up/down, and correct for a slider drag the same way it already is
+    for a scroll-wheel step: the cursor is necessarily over the popup,
+    which sits on the one monitor this applies to."""
+    pct = max(0, min(100, round(pct)))
+    name = monitor_under_cursor()
+    if name.startswith("eDP"):
+        panel_set(pct)
+    else:
+        ddc_set(name, pct)
 
 
 def main():

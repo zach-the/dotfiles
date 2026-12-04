@@ -37,7 +37,9 @@ case "$1" in
         done
         hyprctl --batch "${batch% ; }"
       fi
-      hyprctl keyword monitor "$INTERNAL,disable"
+      # hyprctl keyword doesn't work on this Lua-based config ("non-legacy
+      # parsers" error) -- hl.monitor() via eval is the runtime equivalent.
+      hyprctl eval "hl.monitor({ output = \"$INTERNAL\", disabled = true })"
     else
       hyprlock &
       sleep 0.5
@@ -47,7 +49,8 @@ case "$1" in
     ;;
   open)
     line=$(grep "^monitor=$INTERNAL," "$MONITORS_CONF")
-    hyprctl keyword monitor "${line#monitor=}"
+    IFS=',' read -r mon mode position scale _ vrr <<< "${line#monitor=}"
+    hyprctl eval "hl.monitor({ output = \"$mon\", mode = \"$mode\", position = \"$position\", scale = $scale, vrr = $vrr, disabled = false })"
     # hyprlock's PAM thread tried Howdy once at lock time (lid closing, nobody
     # looking), Howdy failed, and the thread is now blocked waiting on the
     # password prompt - it can't loop back to retry Howdy until something is

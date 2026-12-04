@@ -186,6 +186,31 @@ restore_rescued() {
     fi
 }
 
+# When the lid is closed while docked, lid.sh disables eDP-1 and leaves the
+# session unlocked -- the external display is still live, so there's nothing
+# to lock for. If that external monitor then disappears too (unplugged, dock
+# loses power, etc.) while the lid is still closed, Hyprland falls back to a
+# headless monitor instead of crashing, and the session keeps running fully
+# unlocked with nothing on screen to show it. Catch that here: if removing
+# $1 left no non-eDP-1 monitor enabled, and eDP-1 is still disabled, lock.
+lock_if_display_gone() {
+    local mons others edp_disabled
+    # "monitors -j" (no "all") only lists enabled outputs -- a disabled
+    # eDP-1 simply isn't in it, so edp_disabled would never see it there.
+    mons=$(hyprctl monitors all -j) || return
+    others=$(jq -r '[.[] | select(.name != "eDP-1" and .disabled == false)] | length' <<< "$mons")
+    edp_disabled=$(jq -r '[.[] | select(.name == "eDP-1" and .disabled == true)] | length' <<< "$mons")
+    dbg "lock_if_display_gone: others=$others edp_disabled=$edp_disabled"
+    if [ "$others" = "0" ] && [ "$edp_disabled" = "1" ]; then
+        if pgrep -x hyprlock > /dev/null; then
+            dbg "lock_if_display_gone: hyprlock already running"
+        else
+            dbg "lock_if_display_gone: locking"
+            hyprlock &
+        fi
+    fi
+}
+
 # Drops log entries whose window no longer exists (e.g. left over from a
 # previous session, where window addresses mean something else).
 prune_rescue_log() {
@@ -246,6 +271,7 @@ while true; do
             [ "$monitor" == "eDP-1" ] && continue
             sleep 0.3  # let Hyprland finish re-homing the removed monitor's workspaces
             rescue_orphans "$monitor"
+            lock_if_display_gone
         fi
     done
     dbg "socat connection to $socket ended -- reconnecting"

@@ -30,7 +30,7 @@ gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import GLib, Gtk, GtkLayerShell
 
 import audio_source
-from audio_popup import _monitor_reserved_top
+from audio_popup import _monitor_reserved_top, _on_scale_motion, _scale_value_from_x
 
 GAP_BELOW_BAR = -12
 
@@ -90,14 +90,18 @@ def _on_scale_changed(scale, window):
         _schedule_slider_apply(window, window._current_source_id, scale.get_value())
 
 
-def _on_scale_pressed(_scale, _event, window):
+def _on_scale_pressed(scale, event, window):
+    # See audio_popup.py's _on_scale_pressed for why this is just the
+    # position math, with no explicit Gdk device grab.
     window._dragging = True
-    return False
+    scale.set_value(_scale_value_from_x(scale, event.x))
+    return True
 
 
-def _on_scale_released(_scale, _event, window):
+def _on_scale_released(scale, event, window):
     window._dragging = False
-    return False
+    scale.set_value(_scale_value_from_x(scale, event.x))
+    return True
 
 
 def refresh(window):
@@ -159,6 +163,7 @@ def build():
     scale.set_margin_top(4)
     scale.connect("value-changed", _on_scale_changed, window)
     scale.connect("button-press-event", _on_scale_pressed, window)
+    scale.connect("motion-notify-event", _on_scale_motion, window)
     scale.connect("button-release-event", _on_scale_released, window)
     outer.pack_start(scale, False, False, 0)
 

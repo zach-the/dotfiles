@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import time
+from datetime import datetime, timedelta
 
 import gi
 
@@ -29,6 +30,15 @@ from gi.repository import Gtk, GtkLayerShell
 BASE = "/etc/scrollsesh"
 DOMAINS_PATH = f"{BASE}/domains.txt"
 CONFIG_PATH = f"{BASE}/config.env"
+
+# Must match the main scrollsesh script's own RESET_HOUR -- the budget day
+# rolls over at 2am, not midnight, so "today" for matching state.json's
+# "date" field has to be computed the same way here.
+RESET_HOUR = 2
+
+
+def _effective_today():
+    return (datetime.now() - timedelta(hours=RESET_HOUR)).date().isoformat()
 STATE_PATH = f"{BASE}/state.json"
 
 # Gap below waybar's own bottom edge -- same value the other popups use,
@@ -90,13 +100,19 @@ def _read_domains():
 
 
 def _read_status():
-    state = {"sessions_left": 0, "unblocked_until": 0, "active_domain": None}
+    state = {"sessions_left": {}, "unblocked_until": 0, "active_domain": None}
     if os.path.exists(STATE_PATH):
         try:
             with open(STATE_PATH) as f:
                 state.update(json.load(f))
         except (json.JSONDecodeError, OSError):
             pass
+    # Per domain now (each site has its own daily budget), keyed by date so
+    # a stale pre-rollover file doesn't leak yesterday's counts -- same
+    # staleness check as the main script's get_status().
+    per_domain = state.get("sessions_left") if state.get("date") == _effective_today() else {}
+    if not isinstance(per_domain, dict):
+        per_domain = {}
     cfg = _read_config()
     now = time.time()
     blocked = not (state.get("unblocked_until") and now < state["unblocked_until"])
@@ -106,21 +122,25 @@ def _read_status():
     return {
         "blocked": blocked,
         "active_domain": state.get("active_domain") if not blocked else None,
-        "sessions_left": state.get("sessions_left", 0),
+        "sessions_left": per_domain,
         "sessions_per_day": cfg["SESSIONS_PER_DAY"],
         "minutes_remaining": minutes_remaining,
     }
 
 
+def _left_for(st, domain):
+    return st["sessions_left"].get(domain, st["sessions_per_day"])
+
+
 # --- row construction -------------------------------------------------
 
-def _make_domain_row(domain):
+def _make_domain_row(domain, left, per_day):
     row = Gtk.ListBoxRow()
     row.kind = "unlock"
     row.domain = domain
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     box.set_border_width(6)
-    box.pack_start(Gtk.Label(label=f"Unlock {domain}", xalign=0), True, True, 0)
+    box.pack_start(Gtk.Label(label=f"Unlock {domain} ({left}/{per_day} left)", xalign=0), True, True, 0)
     row.add(box)
     return row
 
@@ -167,19 +187,23 @@ def refresh(window):
         listbox.remove(child)
 
     st = _read_status()
+    domains = _read_domains()
     if not st["blocked"]:
         listbox.add(_make_end_row(st["active_domain"], st["minutes_remaining"]))
+    elif not domains:
+        listbox.add(_make_info_row("No domains configured"))
     else:
-        domains = _read_domains()
-        if not domains:
-            listbox.add(_make_info_row("No domains configured"))
-        elif st["sessions_left"] <= 0:
-            listbox.add(_make_info_row("No sessions left today"))
-        else:
-            for d in domains:
-                listbox.add(_make_domain_row(d))
+        any_left = False
+        for d in domains:
+            left = _left_for(st, d)
+            if left > 0:
+                any_left = True
+                listbox.add(_make_domain_row(d, left, st["sessions_per_day"]))
+        if not any_left:
+            listbox.add(_make_info_row("No sessions left today for any site"))
     listbox.show_all()
-    window._status_label.set_text(f"{st['sessions_left']}/{st['sessions_per_day']} sessions left today")
+    summary = " · ".join(f"{d} {_left_for(st, d)}/{st['sessions_per_day']}" for d in domains)
+    window._status_label.set_text(summary or "No domains configured")
 
 
 def build():

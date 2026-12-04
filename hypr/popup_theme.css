@@ -7,6 +7,7 @@
 
 window.popup-audio,
 window.popup-mic,
+window.popup-backlight,
 window.popup-wifi,
 window.popup-bluetooth,
 window.popup-jellyfin,
@@ -24,6 +25,7 @@ window.popup-scrollsesh {
 
 window.popup-audio .popup-header,
 window.popup-mic .popup-header,
+window.popup-backlight .popup-header,
 window.popup-wifi .popup-header,
 window.popup-bluetooth .popup-header,
 window.popup-jellyfin .popup-header,
@@ -77,6 +79,7 @@ window.popup-scrollsesh row:hover {
 
 window.popup-audio label,
 window.popup-mic label,
+window.popup-backlight label,
 window.popup-wifi label,
 window.popup-bluetooth label,
 window.popup-jellyfin label,
@@ -191,18 +194,21 @@ window.popup-audio switch slider {
     margin: 2px;
 }
 
-/* Modern flat slider (per-output volume, Multi-Output mode; and
-   mic_popup.py's persistent input-volume slider): a thin accent-filled
-   track and a plain circular thumb instead of GTK3's default beveled
-   trough/handle. */
+/* Modern flat slider (per-output volume, Multi-Output mode;
+   mic_popup.py's persistent input-volume slider; and
+   backlight_popup.py's persistent brightness slider): a thin
+   accent-filled track and a plain circular thumb instead of GTK3's
+   default beveled trough/handle. */
 window.popup-audio scale,
-window.popup-mic scale {
+window.popup-mic scale,
+window.popup-backlight scale {
     min-height: 16px;
     padding: 0;
 }
 
 window.popup-audio scale trough,
-window.popup-mic scale trough {
+window.popup-mic scale trough,
+window.popup-backlight scale trough {
     background-color: rgba(255, 255, 255, 0.2);
     background-image: none;
     border: none;
@@ -211,7 +217,8 @@ window.popup-mic scale trough {
 }
 
 window.popup-audio scale highlight,
-window.popup-mic scale highlight {
+window.popup-mic scale highlight,
+window.popup-backlight scale highlight {
     background-color: @pink;
     background-image: none;
     border: none;
@@ -220,7 +227,8 @@ window.popup-mic scale highlight {
 }
 
 window.popup-audio scale slider,
-window.popup-mic scale slider {
+window.popup-mic scale slider,
+window.popup-backlight scale slider {
     background-color: #ffffff;
     background-image: none;
     border: none;

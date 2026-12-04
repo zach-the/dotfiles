@@ -25,6 +25,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio_popup
+import backlight_popup
 import bluetooth_popup
 import jellyfin_popup
 import mic_popup
@@ -379,6 +380,7 @@ def main():
     _start_server()
     TARGETS["audio"] = PopupTarget("audio", audio_popup.build, audio_popup.refresh)
     TARGETS["mic"] = PopupTarget("mic", mic_popup.build, mic_popup.refresh)
+    TARGETS["backlight"] = PopupTarget("backlight", backlight_popup.build, backlight_popup.refresh)
     TARGETS["wifi"] = PopupTarget("wifi", wifi_popup.build, wifi_popup.refresh)
     TARGETS["bluetooth"] = PopupTarget("bluetooth", bluetooth_popup.build, bluetooth_popup.refresh)
     TARGETS["jellyfin"] = PopupTarget("jellyfin", jellyfin_popup.build, jellyfin_popup.refresh)

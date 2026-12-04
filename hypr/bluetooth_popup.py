@@ -77,6 +77,14 @@ def _apply_margins(window):
     GtkLayerShell.set_margin(window, GtkLayerShell.Edge.RIGHT, BLUETOOTH_ANCHOR_MARGIN_RIGHT)
 
 
+def _show_page(window, name):
+    window._stack.set_visible_child_name(name)
+    # A toplevel only grows on its own; ask for the minimum so it
+    # re-fits to the newly visible page (see wifi_popup.py's own
+    # _show_page for the same fix).
+    window.resize(1, 1)
+
+
 def _set_status(window, text):
     if text:
         window._status_label.set_text(text)
@@ -234,24 +242,24 @@ def _on_scan_done(window):
 def _open_device_menu(window, device):
     window._menu_device = device
     window._menu_name_label.set_text(device["name"])
-    window._stack.set_visible_child_name("menu")
+    _show_page(window, "menu")
 
 
 def _on_menu_rename_clicked(_button, window):
     window._rename_entry.set_text(window._menu_device["name"])
-    window._stack.set_visible_child_name("rename")
+    _show_page(window, "rename")
     window._rename_entry.grab_focus()
 
 
 def _on_menu_forget_clicked(_button, window):
     bluetooth_source.forget_device(window._menu_device["mac"])
     subprocess.run(["pkill", "-RTMIN+9", "waybar"], capture_output=True, check=False)
-    window._stack.set_visible_child_name("list")
+    _show_page(window, "list")
     refresh(window)
 
 
 def _on_menu_cancel_clicked(_button, window):
-    window._stack.set_visible_child_name("list")
+    _show_page(window, "list")
 
 
 def _on_rename_activate(entry, window):
@@ -259,13 +267,13 @@ def _on_rename_activate(entry, window):
     current = window._menu_device["name"]
     if new_name and new_name != current:
         bluetooth_source.rename_device(window._menu_device["mac"], new_name)
-    window._stack.set_visible_child_name("list")
+    _show_page(window, "list")
     refresh(window)
 
 
 def _on_window_key_press(window, event):
     if event.keyval == Gdk.KEY_Escape and window._stack.get_visible_child_name() in ("menu", "rename"):
-        window._stack.set_visible_child_name("list")
+        _show_page(window, "list")
         return True
     return False
 
@@ -276,7 +284,7 @@ def refresh(window):
     # See audio_popup.py's refresh() for why this is recomputed on every
     # show() instead of only once in build().
     _apply_margins(window)
-    window._stack.set_visible_child_name("list")
+    _show_page(window, "list")
     window._powered = bluetooth_source.is_powered()
     window._search_button.set_visible(window._powered)
 
@@ -337,6 +345,11 @@ def build():
     outer.pack_start(status_label, False, False, 0)
 
     stack = Gtk.Stack()
+    # Size to the visible page only, so the list page isn't padded out
+    # to match the taller menu/rename pages (see wifi_popup.py's own
+    # stack setup for the same fix).
+    stack.set_hhomogeneous(False)
+    stack.set_vhomogeneous(False)
 
     listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
     listbox.set_activate_on_single_click(True)

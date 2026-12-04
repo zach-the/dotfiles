@@ -22,7 +22,15 @@ popup_daemon.py's `pactl subscribe` watcher sees a sink/default change
 while it's visible (skipped while a slider is being dragged -- see
 window._dragging -- since dragging itself generates the same
 subscribe events that would otherwise rebuild the very slider being
-dragged out from under the pointer)."""
+dragged out from under the pointer).
+
+Below the list (and below the Multi-Output switch/rows), there's also
+a persistent master-volume slider, always bound to
+"@DEFAULT_AUDIO_SINK@" rather than any specific sink id -- that wpctl
+target identifier resolves to whatever's actually current, including
+the combine sink once Multi-Output is active, so the one slider works
+unmodified in either mode (mirroring mic_popup.py's persistent input
+slider, same reasoning there)."""
 import json
 import subprocess
 
@@ -131,14 +139,51 @@ def _on_scale_changed(scale, window, sink_id):
     _schedule_slider_apply(window, sink_id, scale.get_value())
 
 
-def _on_scale_pressed(_scale, _event, window):
+def _on_master_scale_changed(scale, window):
+    _schedule_slider_apply(window, "@DEFAULT_AUDIO_SINK@", scale.get_value())
+
+
+def _scale_value_from_x(scale, x):
+    """The slider value for pointer x-position `x` (widget-relative),
+    computed from the trough's own measured rectangle rather than
+    trusting GtkRange's built-in drag math -- on this box's fractional
+    (1.6x) monitor scale under GtkLayerShell, that built-in math tracks
+    the pointer at roughly half its real speed (a GTK3/wlroots
+    mismatch between the range's internal input-window geometry and
+    its logical widget allocation). Doing the fraction-of-trough
+    arithmetic ourselves, against the same coordinates GTK hands these
+    event callbacks, sidesteps it."""
+    rect = scale.get_range_rect()
+    if rect.width <= 0:
+        return scale.get_value()
+    frac = max(0.0, min(1.0, (x - rect.x) / rect.width))
+    adjustment = scale.get_adjustment()
+    return adjustment.get_lower() + frac * (adjustment.get_upper() - adjustment.get_lower())
+
+
+def _on_scale_pressed(scale, event, window):
+    # Just the position math -- no explicit Gdk device grab. Wayland
+    # already gives a button press on a surface an implicit grab that
+    # keeps motion/release routed to this same widget until release,
+    # with no extra call needed; an explicit gdk_device_grab() on top
+    # of that fought with GDK's Wayland backend and broke the slider
+    # outright (events stopped being delivered at all).
     window._dragging = True
-    return False
+    scale.set_value(_scale_value_from_x(scale, event.x))
+    return True
 
 
-def _on_scale_released(_scale, _event, window):
+def _on_scale_motion(scale, event, window):
+    if not window._dragging:
+        return False
+    scale.set_value(_scale_value_from_x(scale, event.x))
+    return True
+
+
+def _on_scale_released(scale, event, window):
     window._dragging = False
-    return False
+    scale.set_value(_scale_value_from_x(scale, event.x))
+    return True
 
 
 def _make_multi_row(sink, window, checked):
@@ -167,6 +212,7 @@ def _make_multi_row(sink, window, checked):
         scale.set_draw_value(False)
         scale.connect("value-changed", _on_scale_changed, window, sink["id"])
         scale.connect("button-press-event", _on_scale_pressed, window)
+        scale.connect("motion-notify-event", _on_scale_motion, window)
         scale.connect("button-release-event", _on_scale_released, window)
         outer.pack_start(scale, False, False, 0)
 
@@ -257,6 +303,9 @@ def refresh(window):
             listbox.add(_make_single_row(sink))
     listbox.show_all()
 
+    if not window._dragging:
+        window._scale.set_value(audio_source.get_volume("@DEFAULT_AUDIO_SINK@"))
+
 
 def build():
     window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
@@ -293,8 +342,18 @@ def build():
     listbox.connect("row-activated", _on_row_activated, window)
     outer.pack_start(listbox, False, False, 0)
 
+    master_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, VOLUME_MAX, 1)
+    master_scale.set_draw_value(False)
+    master_scale.set_margin_top(4)
+    master_scale.connect("value-changed", _on_master_scale_changed, window)
+    master_scale.connect("button-press-event", _on_scale_pressed, window)
+    master_scale.connect("motion-notify-event", _on_scale_motion, window)
+    master_scale.connect("button-release-event", _on_scale_released, window)
+    outer.pack_start(master_scale, False, False, 0)
+
     window.add(outer)
     window._listbox = listbox
+    window._scale = master_scale
     window._switch = switch
     window._checked = set()
     window._sinks_by_id = {}
