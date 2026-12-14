@@ -227,21 +227,33 @@ local function smartFocus(direction)
             return a.offAxis < b.offAxis
         end)
 
+        -- Move the mouse, then focus whichever window is topmost under it --
+        -- not necessarily the candidate we aimed at. When windows overlap,
+        -- the one actually on top wins instead of raising a buried window.
         local best = candidates[1]
         if best.window then
-            local targetWindow = best.window
-            targetWindow:focus()
-            moveMouseToWindow(targetWindow)
-            -- Known Hammerspoon/macOS bug (hammerspoon#370, #2978): for apps with multiple
-            -- windows (e.g. Chrome), :focus() races the app's own window activation when
-            -- switching from a different app, so the wrong window ends up focused even
-            -- though the mouse lands in the right place. Re-assert focus shortly after
-            -- to win the race.
-            hs.timer.doAfter(0.1, function()
-                targetWindow:focus()
-            end)
+            moveMouseToWindow(best.window)
+            local p = hs.mouse.absolutePosition()
+            local topmost = nil
+            -- orderedWindows() is front-to-back
+            for _, w in ipairs(hs.window.orderedWindows()) do
+                if w:isVisible() and w:isStandard() then
+                    local f = w:frame()
+                    if p.x >= f.x and p.x < f.x + f.w and p.y >= f.y and p.y < f.y + f.h then
+                        topmost = w
+                        break
+                    end
+                end
+            end
+            if topmost then
+                topmost:focus()
+                -- Hammerspoon/macOS bug (hammerspoon#370, #2978): for multi-window
+                -- apps (e.g. Chrome), :focus() races the app's own activation when
+                -- switching apps. Re-assert shortly after to win the race.
+                hs.timer.doAfter(0.1, function() topmost:focus() end)
+            end
         else
-            -- Empty screen: just move the mouse, don't change focus
+            -- Empty screen: just move the mouse
             hs.mouse.absolutePosition(best.point)
         end
     end
