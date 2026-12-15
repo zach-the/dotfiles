@@ -10,6 +10,7 @@ import fnmatch
 import fcntl
 import signal
 import selectors
+import bisect
 
 RESET = '\033[0m'
 RED = '\033[31m'
@@ -44,6 +45,9 @@ for p in EXCLUDE_PATTERNS:
         compiled_excludes.append(re.compile(p))
     except re.error:
         compiled_excludes.append(re.compile(fnmatch.translate(p)))
+
+_FILE_HDR = re.compile(r'^FILE: ')
+_HUNK_HDR = re.compile(r'^Lines \S+ \(left\) / \S+ \(right\):$')
 
 _ANSI_ESC = re.compile(r'\033\[[^a-zA-Z]*[a-zA-Z]')
 _SGR = re.compile(r'\033\[([0-9;]*)m')
@@ -434,7 +438,7 @@ def read_key(fd):
         flags = fcntl.fcntl(fd, fcntl.F_GETFL)
         fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
         try:
-            c += os.read(fd, 16)
+            c += os.read(fd, 256)
         except (BlockingIOError, OSError):
             pass
         finally:
@@ -456,15 +460,49 @@ def run_viewer(raw_lines, title="zd", regenerate=None):
     width, height = get_terminal_size()
     content_h = height - 1
 
+    file_hdrs = []   # wrapped indices of "FILE: ..." lines
+    hunk_hdrs = []   # wrapped indices of "Lines N (left) / M (right):" lines
+
     def make_wrapped(w):
+        nonlocal file_hdrs, hunk_hdrs
         result = []
+        file_hdrs, hunk_hdrs = [], []
         for line in raw_lines:
+            text = _strip_ansi(line)
+            if _FILE_HDR.match(text):
+                file_hdrs.append(len(result))
+            elif _HUNK_HDR.match(text):
+                hunk_hdrs.append(len(result))
             for chunk in _wrap_ansi(line, w):
                 result.append(chunk)
         return result
 
     wrapped = make_wrapped(width)
     total = len(wrapped)
+
+    def sticky_for(t):
+        """Header line indices to pin above content when line `t` is the first content line."""
+        if t <= 0:
+            return []
+        i = bisect.bisect_left(file_hdrs, t) - 1
+        f = file_hdrs[i] if i >= 0 else -1
+        out = [f] if f >= 0 else []
+        if t in file_hdrs:
+            return []          # a new file starts right here
+        j = bisect.bisect_left(hunk_hdrs, t) - 1
+        h = hunk_hdrs[j] if j >= 0 else -1
+        if h > f and t not in hunk_hdrs:
+            out.append(h)
+        return out[:max(0, content_h - 1)]
+
+    def body_h(t):
+        return content_h - len(sticky_for(t))
+
+    def max_top():
+        t = max(0, total - content_h)
+        while t < total - 1 and total - t > body_h(t):
+            t += 1
+        return t
     top = 0
     needs_redraw = True
     running = True
@@ -499,18 +537,22 @@ def run_viewer(raw_lines, title="zd", regenerate=None):
         nonlocal top, match_pos
         match_pos = pos % len(all_matches)
         line_idx = all_matches[match_pos][0]
-        if line_idx < top or line_idx >= top + content_h:
+        if line_idx < top or line_idx >= top + body_h(top):
             top = line_idx
 
     def render_rows(status_text, status_reverse):
         rows = []
-        for y in range(content_h):
-            idx = top + y
+        sticky = sticky_for(top)
+        indices = sticky + [top + y for y in range(content_h - len(sticky))]
+        for n, idx in enumerate(indices):
             line = wrapped[idx] if idx < total else ""
             line_matches = matches_by_line.get(idx)
             if line_matches:
                 spans = [(s, e, gi == match_pos) for s, e, gi in line_matches]
                 line = _highlight_line(line, spans)
+            # underline the last pinned header to separate it from scrolling content
+            if sticky and n == len(sticky) - 1:
+                line = '\033[4m' + line.replace('\033[0m', '\033[0m\033[4m')
             rows.append(_ljust_visible(line, width) + '\033[0m\033[K')
         if status_reverse:
             rows.append(f'\033[7m{_ljust_visible(status_text, width)}\033[0m\033[K')
@@ -520,18 +562,19 @@ def run_viewer(raw_lines, title="zd", regenerate=None):
 
     def draw(message=None):
         nonlocal top
-        top = max(0, min(top, max(0, total - content_h)))
+        top = max(0, min(top, max_top()))
         if message is not None:
             status, reverse = message, False
         else:
-            pct = min(100, int(100 * (top + content_h) / total)) if total > 0 else 100
+            shown = body_h(top)
+            pct = min(100, int(100 * (top + shown) / total)) if total > 0 else 100
             if search_pattern is None:
                 suffix = ''
             elif all_matches:
                 suffix = f"  [match {match_pos+1}/{len(all_matches)}]"
             else:
                 suffix = "  [no matches]"
-            status, reverse = f" {title}  {top+1}-{min(top+content_h, total)}/{total}  {pct}%{suffix} ", True
+            status, reverse = f" {title}  {top+1}-{min(top+shown, total)}/{total}  {pct}%{suffix} ", True
         sys.stdout.write('\033[H')
         sys.stdout.write('\n'.join(render_rows(status, reverse)))
         sys.stdout.flush()
@@ -605,7 +648,7 @@ def run_viewer(raw_lines, title="zd", regenerate=None):
 
     try:
         tty_mod.setcbreak(tty_fd)
-        sys.stdout.write('\033[?1049h\033[2J\033[H\033[?25l')
+        sys.stdout.write('\033[?1049h\033[2J\033[H\033[?25l\033[?1000h\033[?1006h')
         sys.stdout.flush()
         signal.signal(signal.SIGWINCH, handle_resize)
         signal.signal(signal.SIGINT, handle_quit)
@@ -623,29 +666,41 @@ def run_viewer(raw_lines, title="zd", regenerate=None):
             for key, _ in sel.select(timeout=0.1):
                 try:
                     raw = read_key(tty_fd)
-                    cl = content_h
-                    if raw in (b'q', b'Q'):
+                    cl = body_h(top)
+                    if raw.startswith(b'\033[<'):
+                        # SGR mouse events; may arrive batched. 64 = wheel up, 65 = wheel down.
+                        delta = 0
+                        for m in re.finditer(rb'\033\[<(\d+);\d+;\d+[Mm]', raw):
+                            btn = int(m.group(1)) & ~0x1c  # drop shift/meta/ctrl bits
+                            if btn == 64:
+                                delta -= 3
+                            elif btn == 65:
+                                delta += 3
+                        if delta:
+                            top = max(0, min(max_top(), top + delta))
+                            needs_redraw = True
+                    elif raw in (b'q', b'Q'):
                         running = False
                     elif raw in (b'k', b'\033[A'):
                         top = max(0, top - 1)
                         needs_redraw = True
                     elif raw in (b'j', b'\033[B'):
-                        top = min(max(0, total - cl), top + 1)
+                        top = min(max_top(), top + 1)
                         needs_redraw = True
                     elif raw in (b'u', b'\033[5~'):
                         top = max(0, top - max(1, cl // 2))
                         needs_redraw = True
                     elif raw in (b'd', b'\033[6~'):
-                        top = min(max(0, total - cl), top + max(1, cl // 2))
+                        top = min(max_top(), top + max(1, cl // 2))
                         needs_redraw = True
                     elif raw == b'b':
                         top = max(0, top - cl)
                         needs_redraw = True
                     elif raw == b'f':
-                        top = min(max(0, total - cl), top + cl)
+                        top = min(max_top(), top + cl)
                         needs_redraw = True
                     elif raw == b'G':
-                        top = max(0, total - cl)
+                        top = max_top()
                         needs_redraw = True
                     elif raw == b'g':
                         top = 0
@@ -670,7 +725,7 @@ def run_viewer(raw_lines, title="zd", regenerate=None):
     finally:
         import termios as _t
         _t.tcsetattr(tty_fd, _t.TCSADRAIN, old_termios)
-        sys.stdout.write('\033[?1049l\033[?25h')
+        sys.stdout.write('\033[?1006l\033[?1000l\033[?1049l\033[?25h')
         sys.stdout.flush()
         if tty_file:
             tty_file.close()

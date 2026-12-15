@@ -29,6 +29,7 @@ alias nvr='nv -R'
 #proc nvg = open all files that match a grep input in split view
 #proc nvf = open all files that matcha fzf input in a split view
 alias work='autossh -M 0 -t zb900042@lvnvda8240.lvn.broadcom.net "LAUNCH_NEW_TMUX=true exec bash -l"'
+alias w=work
 alias color_test='for i in {0..7}; do printf "\e[48;5;${i}m  "; done; printf "\e[0m\n"; for i in {8..15}; do printf "\e[48;5;${i}m  "; done; printf "\e[0m\n"'
 alias zd='~/dotfiles/bin/zd -vw'
 alias audio-combine='~/dotfiles/bin/audio-combine'
