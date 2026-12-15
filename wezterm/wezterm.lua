@@ -115,6 +115,20 @@ config.hide_tab_bar_if_only_one_tab = true
 
 -- OS Specific Settings
 config.window_decorations = is_linux and "NONE" or "RESIZE" -- if linux, use NONE, else use RESIZE (needed for MACOS)
+-- macOS only: draw a thin border around the whole window (window_frame
+-- borders are drawn by WezTerm itself, so they work with RESIZE decorations)
+if is_mac then
+  config.window_frame = {
+    border_left_width    = '1px',
+    border_right_width   = '1px',
+    border_top_height    = '1px',
+    border_bottom_height = '1px',
+    border_left_color    = c.pink,
+    border_right_color   = c.pink,
+    border_top_color     = c.pink,
+    border_bottom_color  = c.pink,
+  }
+end
 config.send_composed_key_when_left_alt_is_pressed = false -- macos_option_as_alt equivalent
 config.send_composed_key_when_right_alt_is_pressed = false
 

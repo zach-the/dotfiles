@@ -19,6 +19,9 @@ shopt -s direxpand
 [ -x /usr/bin/lesspipe ] && eval "$(SHELL=/bin/sh lesspipe)"
 if [ -x /usr/bin/dircolors ]; then
     eval "$(dircolors -b ~/.dircolors 2>/dev/null || dircolors -b)"
+    # World-writable dirs default to blue-on-green (unreadable with neon palette);
+    # show them as bold blue underlined dirs instead. ow=other-writable, tw=+sticky
+    export LS_COLORS="${LS_COLORS}:ow=01;04;34:tw=01;04;34"
 fi
 export LESS="-XR"
 export LESSCHARSET="utf-8"
